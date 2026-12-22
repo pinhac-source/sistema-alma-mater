@@ -189,4 +189,46 @@ export default function NovaMaePage() {
             </div>
           </div>
 
-          <label className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 bg-gray-50/70 hover:bg-rose-50/40 hover:border-rose-2
+          <label className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 bg-gray-50/70 hover:bg-rose-50/40 hover:border-rose-200 cursor-pointer transition-all">
+            <input
+              type="checkbox"
+              checked={form.selecionada}
+              onChange={(e) =>
+                setForm({ ...form, selecionada: e.target.checked })
+              }
+              className="mt-0.5 rounded border-gray-300 text-rose-600 focus:ring-rose-500"
+            />
+            <div className="space-y-0.5">
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-900">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                Marcar como selecionada no programa
+              </span>
+              <p className="text-xs text-gray-500">
+                Se ficar desmarcado, a ficha entrará com o status{" "}
+                <strong>Em análise</strong>.
+              </p>
+            </div>
+          </label>
+        </div>
+
+        {/* Botões */}
+        <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
+          <Link
+            href="/maes"
+            className="px-4 py-2.5 text-sm font-medium text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors"
+          >
+            Cancelar
+          </Link>
+          <button
+            type="submit"
+            disabled={salvando}
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-rose-500 rounded-xl hover:bg-rose-600 shadow-sm shadow-rose-500/20 disabled:opacity-60 transition-all"
+          >
+            <Save className="w-4 h-4" />
+            {salvando ? "Salvando..." : "Salvar ficha"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
