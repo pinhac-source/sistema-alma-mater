@@ -2,236 +2,260 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
-import { Download, RefreshCw, Users, UserCheck, Package, Layers } from "lucide-react";
+import {
+  FileText,
+  Download,
+  RefreshCw,
+  Users,
+  UserCheck,
+  Package,
+  Layers,
+  CheckCircle2,
+} from "lucide-react";
 
-interface ResumoRelatorio {
-  totalMaes: number;
-  maesSelecionadas: number;
-  totalEntrevistadores: number;
-  entrevistadoresAtivos: number;
-  totalItens: number;
-  itensBaixos: number;
-  totalKits: number;
+interface Contagens {
+  maes: number;
+  entrevistadores: number;
+  itens: number;
+  kits: number;
+}
+
+function escaparCsv(valor: unknown): string {
+  const texto = valor === null || valor === undefined ? "" : String(valor);
+  const limpo = texto.replace(/"/g, '""');
+  return `"${limpo}"`;
+}
+
+function baixarCsv(nomeArquivo: string, linhas: Record<string, unknown>[]) {
+  if (linhas.length === 0) return;
+
+  const colunas = Object.keys(linhas[0]);
+  const cabecalho = colunas.map(escaparCsv).join(";");
+  const corpo = linhas.map((linha) =>
+    colunas.map((col) => escaparCsv(linha[col])).join(";")
+  );
+
+  const conteudo = "\uFEFF" + [cabecalho, ...corpo].join("\n");
+  const blob = new Blob([conteudo], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = nomeArquivo;
+  link.click();
+
+  URL.revokeObjectURL(url);
 }
 
 export default function RelatoriosPage() {
-  const [resumo, setResumo] = useState<ResumoRelatorio>({
-    totalMaes: 0,
-    maesSelecionadas: 0,
-    totalEntrevistadores: 0,
-    entrevistadoresAtivos: 0,
-    totalItens: 0,
-    itensBaixos: 0,
-    totalKits: 0,
+  const [contagens, setContagens] = useState<Contagens>({
+    maes: 0,
+    entrevistadores: 0,
+    itens: 0,
+    kits: 0,
   });
   const [carregando, setCarregando] = useState(true);
   const [exportando, setExportando] = useState<string | null>(null);
+  const [mensagem, setMensagem] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
-  const carregarResumo = useCallback(async () => {
+  const carregarContagens = useCallback(async () => {
     setCarregando(true);
     setErro(null);
 
     const [maesRes, entRes, itensRes, kitsRes] = await Promise.all([
-      supabase.from("maes").select("id, selecionada"),
-      supabase.from("entrevistadores").select("id, ativo"),
+      supabase.from("maes").select("id", { count: "exact", head: true }),
+      supabase
+        .from("entrevistadores")
+        .select("id", { count: "exact", head: true }),
       supabase
         .from("estoque_itens")
-        .select("id, quantidade_disponivel, quantidade_minima"),
-      supabase.from("estoque_kits").select("id"),
+        .select("id", { count: "exact", head: true }),
+      supabase.from("estoque_kits").select("id", { count: "exact", head: true }),
     ]);
 
-    const primeiraFalha =
+    const falha =
       maesRes.error || entRes.error || itensRes.error || kitsRes.error;
-    if (primeiraFalha) {
-      setErro(`Erro ao carregar dados: ${primeiraFalha.message}`);
+    if (falha) {
+      setErro(`Erro ao consultar bases: ${falha.message}`);
       setCarregando(false);
       return;
     }
 
-    const maes = maesRes.data || [];
-    const entrevistadores = entRes.data || [];
-    const itens = itensRes.data || [];
-    const kits = kitsRes.data || [];
-
-    setResumo({
-      totalMaes: maes.length,
-      maesSelecionadas: maes.filter((m) => Boolean(m.selecionada)).length,
-      totalEntrevistadores: entrevistadores.length,
-      entrevistadoresAtivos: entrevistadores.filter((e) => Boolean(e.ativo))
-        .length,
-      totalItens: itens.length,
-      itensBaixos: itens.filter(
-        (i) => (i.quantidade_disponivel ?? 0) <= (i.quantidade_minima ?? 0)
-      ).length,
-      totalKits: kits.length,
+    setContagens({
+      maes: maesRes.count ?? 0,
+      entrevistadores: entRes.count ?? 0,
+      itens: itensRes.count ?? 0,
+      kits: kitsRes.count ?? 0,
     });
     setCarregando(false);
   }, []);
 
   useEffect(() => {
-    carregarResumo();
-  }, [carregarResumo]);
+    carregarContagens();
+  }, [carregarContagens]);
 
-  const exportarCsv = async (tabela: "maes" | "estoque_itens" | "estoque_kits") => {
-    setExportando(tabela);
+  const exportarTabela = async (
+    chave: "maes" | "entrevistadores" | "estoque_itens" | "estoque_kits",
+    nomeArquivo: string
+  ) => {
+    setExportando(chave);
     setErro(null);
+    setMensagem(null);
 
-    const { data, error } = await supabase.from(tabela).select("*");
+    const { data, error } = await supabase.from(chave).select("*");
+
     setExportando(null);
 
     if (error) {
-      setErro(`Erro ao exportar ${tabela}: ${error.message}`);
+      setErro(`Falha ao exportar ${nomeArquivo}: ${error.message}`);
       return;
     }
 
-    const linhas = (data || []) as Record<string, unknown>[];
-    if (linhas.length === 0) {
-      setErro(`Não há registos em ${tabela} para exportar.`);
+    if (!data || data.length === 0) {
+      setErro(`Não há registos em ${chave} para exportar.`);
       return;
     }
 
-    const colunas = Array.from(
-      new Set(linhas.flatMap((linha) => Object.keys(linha)))
-    );
-    const escapar = (valor: unknown) => {
-      const texto = valor === null || valor === undefined ? "" : String(valor);
-      return `"${texto.replace(/"/g, '""')}"`;
-    };
-
-    const csv = [
-      colunas.map(escapar).join(";"),
-      ...linhas.map((linha) => colunas.map((col) => escapar(linha[col])).join(";")),
-    ].join("\n");
-
-    const blob = new Blob(["\uFEFF" + csv], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${tabela}-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    baixarCsv(nomeArquivo, data as Record<string, unknown>[]);
+    setMensagem(`CSV gerado: ${nomeArquivo} (${data.length} registos).`);
   };
+
+  const cartoes = [
+    {
+      chave: "maes" as const,
+      titulo: "Mães cadastradas",
+      descricao: "Fichas, contactos, localização e estado de seleção.",
+      total: contagens.maes,
+      arquivo: "alma-mater-maes.csv",
+      icon: Users,
+      corIcone: "bg-rose-50 text-rose-600",
+      corBotao: "bg-rose-500 hover:bg-rose-600",
+    },
+    {
+      chave: "entrevistadores" as const,
+      titulo: "Entrevistadores",
+      descricao: "Equipa técnica, contactos e estado ativo/inativo.",
+      total: contagens.entrevistadores,
+      arquivo: "alma-mater-entrevistadores.csv",
+      icon: UserCheck,
+      corIcone: "bg-indigo-50 text-indigo-600",
+      corBotao: "bg-indigo-600 hover:bg-indigo-700",
+    },
+    {
+      chave: "estoque_itens" as const,
+      titulo: "Estoque · Itens",
+      descricao: "Quantidades totais, disponíveis, mínimas e locais.",
+      total: contagens.itens,
+      arquivo: "alma-mater-estoque-itens.csv",
+      icon: Package,
+      corIcone: "bg-amber-50 text-amber-600",
+      corBotao: "bg-amber-500 hover:bg-amber-600",
+    },
+    {
+      chave: "estoque_kits" as const,
+      titulo: "Estoque · Kits",
+      descricao: "Conjuntos registados, disponibilidade e alertas.",
+      total: contagens.kits,
+      arquivo: "alma-mater-estoque-kits.csv",
+      icon: Layers,
+      corIcone: "bg-emerald-50 text-emerald-600",
+      corBotao: "bg-emerald-600 hover:bg-emerald-700",
+    },
+  ];
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Relatórios</h1>
-          <p className="text-sm text-gray-500">
-            Resumo consolidado e exportação em CSV
-          </p>
+      <div className="bg-gradient-to-r from-white via-white to-violet-50/70 border border-gray-200/80 rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl bg-violet-50 text-violet-600">
+            <FileText className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900">
+              Relatórios
+            </h1>
+            <p className="text-sm text-gray-500">
+              Exporte dados atualizados do Supabase em formato CSV.
+            </p>
+          </div>
         </div>
 
         <button
           type="button"
-          onClick={carregarResumo}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          onClick={carregarContagens}
+          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-all"
         >
-          <RefreshCw className="w-4 h-4" />
-          Atualizar
+          <RefreshCw className={`w-4 h-4 ${carregando ? "animate-spin" : ""}`} />
+          Atualizar contagens
         </button>
       </div>
 
       {erro && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
           {erro}
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-2">
-          <div className="flex items-center justify-between text-gray-500">
-            <span className="text-xs font-medium uppercase">Mães</span>
-            <Users className="w-4 h-4 text-rose-500" />
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {carregando ? "—" : resumo.totalMaes}
-          </p>
-          <p className="text-xs text-gray-500">
-            {carregando ? "" : `${resumo.maesSelecionadas} selecionadas`}
-          </p>
+      {mensagem && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-700 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          {mensagem}
         </div>
+      )}
 
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-2">
-          <div className="flex items-center justify-between text-gray-500">
-            <span className="text-xs font-medium uppercase">Entrevistadores</span>
-            <UserCheck className="w-4 h-4 text-rose-500" />
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {carregando ? "—" : resumo.totalEntrevistadores}
-          </p>
-          <p className="text-xs text-gray-500">
-            {carregando ? "" : `${resumo.entrevistadoresAtivos} ativos`}
-          </p>
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {cartoes.map((card) => {
+          const Icon = card.icon;
+          const estaExportando = exportando === card.chave;
 
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-2">
-          <div className="flex items-center justify-between text-gray-500">
-            <span className="text-xs font-medium uppercase">Itens em Estoque</span>
-            <Package className="w-4 h-4 text-rose-500" />
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {carregando ? "—" : resumo.totalItens}
-          </p>
-          <p className="text-xs text-gray-500">
-            {carregando ? "" : `${resumo.itensBaixos} em alerta baixo`}
-          </p>
-        </div>
+          return (
+            <div
+              key={card.chave}
+              className="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-5"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className={`p-3 rounded-2xl ${card.corIcone}`}>
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-gray-900">
+                      {card.titulo}
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {card.descricao}
+                    </p>
+                  </div>
+                </div>
 
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-2">
-          <div className="flex items-center justify-between text-gray-500">
-            <span className="text-xs font-medium uppercase">Kits</span>
-            <Layers className="w-4 h-4 text-rose-500" />
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {carregando ? "—" : resumo.totalKits}
-          </p>
-          <p className="text-xs text-gray-500">Conjuntos registados</p>
-        </div>
-      </div>
+                <div className="text-right shrink-0">
+                  <span className="text-[11px] font-semibold uppercase text-gray-400 block">
+                    Registos
+                  </span>
+                  <span className="text-2xl font-bold text-gray-900">
+                    {carregando ? "—" : card.total}
+                  </span>
+                </div>
+              </div>
 
-      <div className="bg-white border border-gray-200 rounded-2xl p-6 space-y-4">
-        <div>
-          <h2 className="text-base font-bold text-gray-900">Exportar dados (CSV)</h2>
-          <p className="text-sm text-gray-500">
-            Transferência compatível com Excel e Google Sheets (separador ponto e vírgula).
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={exportando === "maes"}
-            onClick={() => exportarCsv("maes")}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500 text-white text-sm font-semibold hover:bg-rose-600 disabled:opacity-60"
-          >
-            <Download className="w-4 h-4" />
-            {exportando === "maes" ? "A exportar..." : "Exportar Mães"}
-          </button>
-
-          <button
-            type="button"
-            disabled={exportando === "estoque_itens"}
-            onClick={() => exportarCsv("estoque_itens")}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gray-900 text-white text-sm font-semibold hover:bg-gray-800 disabled:opacity-60"
-          >
-            <Download className="w-4 h-4" />
-            {exportando === "estoque_itens" ? "A exportar..." : "Exportar Itens"}
-          </button>
-
-          <button
-            type="button"
-            disabled={exportando === "estoque_kits"}
-            onClick={() => exportarCsv("estoque_kits")}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gray-100 text-gray-800 text-sm font-semibold hover:bg-gray-200 disabled:opacity-60"
-          >
-            <Download className="w-4 h-4" />
-            {exportando === "estoque_kits" ? "A exportar..." : "Exportar Kits"}
-          </button>
-        </div>
+              <div className="flex items-center justify-between pt-3 border-t border-gray-100 gap-3">
+                <span className="text-xs text-gray-400 truncate">
+                  {card.arquivo}
+                </span>
+                <button
+                  type="button"
+                  disabled={estaExportando || card.total === 0}
+                  onClick={() => exportarTabela(card.chave, card.arquivo)}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-white text-xs font-semibold transition-all disabled:opacity-50 ${card.corBotao}`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {estaExportando ? "A exportar..." : "Exportar CSV"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
